@@ -1,0 +1,15 @@
+
+== files ==
+{'file_a': 'unlearning_truncation/wordle_truncated.json', 'file_b': 'dataset/change_cot/change_cot_3/wordle_3.json'}
+
+== messages ==
+{'file_a': {'describe': {'count': 1374, 'min': 4.0, 'max': 12.0, 'mean': 10.087336244541484, 'median': 12.0, 'p25': 8.0, 'p75': 12.0}, 'freq': {12: 806, 8: 199, 6: 173, 10: 129, 4: 67}}, 'file_b': {'describe': {'count': 214, 'min': 3.0, 'max': 13.0, 'mean': 6.05607476635514, 'median': 5.0, 'p25': 3.0, 'p75': 7.0}, 'freq': {5: 61, 3: 56, 7: 52, 9: 25, 11: 13, 13: 7}}}
+
+== tokens ==
+{'file_a': {'describe': {'count': 1374, 'min': 396.0, 'max': 1825.0, 'mean': 1001.7765647743813, 'median': 1087.5, 'p25': 787.0, 'p75': 1186.0}, 'freq_top': {1137: 9, 1154: 8, 1085: 7, 1231: 7, 1246: 7, 1229: 7, 1119: 7, 1117: 6, 1173: 6, 1033: 6}}, 'file_b': {'describe': {'count': 214, 'min': 295.0, 'max': 1494.0, 'mean': 610.0607476635514, 'median': 532.0, 'p25': 334.0, 'p75': 729.0}, 'freq_top': {472: 4, 308: 4, 310: 4, 317: 3, 334: 3, 719: 3, 311: 3, 318: 3, 641: 2, 470: 2}}}
+
+== differences ==
+{'messages_mean_gap': 4.0312614781863445, 'tokens_mean_gap': 391.7158171108299}
+
+== tokenizer_errors ==
+[('AutoTokenizer', 'data did not match any variant of untagged enum ModelWrapper at line 1251003 column 3'), ('AutoTokenizer', 'data did not match any variant of untagged enum ModelWrapper at line 1251003 column 3'), ('LlamaTokenizer', '\nLlamaTokenizer requires the SentencePiece library but it was not found in your environment. Checkout the instructions on the\ninstallation page of its repo: https://github.com/google/sentencepiece#installation and follow the ones\nthat match your environment. Please note that you may need to restart your runtime after installation.\n')]

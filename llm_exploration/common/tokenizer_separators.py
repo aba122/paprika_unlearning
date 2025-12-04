@@ -41,7 +41,9 @@ def get_tokenizer_separators(
         "Magpie-Align/Llama-3-8B-WildChat",
         "meta-llama/Llama-3.2-1B",
         "meta-llama/Llama-3.2-3B",
+        "/bigtemp/fzv6en/xwl/Meta-Llama-3.1-8B-Instruct",
         "meta-llama/Meta-Llama-3.1-8B",
+        "/bigtemp/fzv6en/xwl/paprika/savecheckpoint/paprika_Meta-Llama-3.1-8B-Instruct",
     ]:
         tokenizer.unk_token_id = 128004  # Use the finetune right padding token
         tokenizer.pad_token_id = 128004  # Use the finetune right padding token
@@ -88,7 +90,10 @@ def get_tokenizer_separators(
 
         return tokenizer, tokenizer_separator
 
-    elif tokenizer_name_or_path == "Qwen/Qwen2.5-7B-Instruct":
+    elif tokenizer_name_or_path in [
+        "/bigtemp/fzv6en/xwl/Qwen2.5-3B",
+        "/bigtemp/fzv6en/xwl/paprika/savecheckpoint/Qwen2.5-3B/checkpoint-1074",
+    ]:
         tokenizer.unk_token_id = tokenizer.pad_token_id
 
         tokenizer_separator = TokenizerSeparators(

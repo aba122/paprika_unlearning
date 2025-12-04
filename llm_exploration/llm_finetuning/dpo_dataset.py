@@ -1,12 +1,14 @@
 import torch
+import os
 from torch.utils.data import Dataset
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence, Tuple
 from transformers import (
     AutoTokenizer,
 )
 
 from llm_exploration.common.tokenizer_separators import TokenizerSeparators
 from llm_exploration.llm_finetuning.sft_dataset import MultiturnSFTDataset
+from llm_exploration.llm_finetuning.trainer_utils import generate_answer_reason_masks
 
 
 class MultiturnDPODataset(Dataset):
@@ -74,6 +76,10 @@ class MultiturnDPODataset(Dataset):
         self.chosen_conversations = chosen_conversations
         self.rejected_conversations = rejected_conversations
 
+        self._tokenizer = tokenizer
+        self._tokenizer_separator = tokenizer_separator
+        self._ignore_token_id = ignore_token_id
+
         self.chosen_dataset = MultiturnSFTDataset(
             conversations=chosen_conversations,
             tokenizer=tokenizer,
@@ -92,6 +98,21 @@ class MultiturnDPODataset(Dataset):
 
         assert len(self.chosen_dataset) == len(self.rejected_dataset)
         self.length = len(self.chosen_dataset)
+
+        (
+            self.chosen_answer_masks,
+            self.chosen_reason_masks,
+        ) = self._build_dual_masks(
+            dataset=self.chosen_dataset,
+            conversations=self.chosen_conversations,
+        )
+        (
+            self.rejected_answer_masks,
+            self.rejected_reason_masks,
+        ) = self._build_dual_masks(
+            dataset=self.rejected_dataset,
+            conversations=self.rejected_conversations,
+        )
 
     def __len__(self) -> int:
         """
@@ -141,7 +162,45 @@ class MultiturnDPODataset(Dataset):
             "rejected_input_ids": rejected_datapoint["input_ids"],
             "rejected_labels": rejected_datapoint["labels"],
             "rejected_attention_mask": rejected_datapoint["attention_mask"],
+            "answer_mask_chosen": self.chosen_answer_masks[idx],
+            "reason_mask_chosen": self.chosen_reason_masks[idx],
+            "answer_mask_rejected": self.rejected_answer_masks[idx],
+            "reason_mask_rejected": self.rejected_reason_masks[idx],
         }
+
+    def _build_dual_masks(
+        self,
+        dataset: MultiturnSFTDataset,
+        conversations: List[List[Dict[str, str]]],
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Generate answer/reason masks for each conversation in the dataset.
+        """
+        answer_masks: List[torch.Tensor] = []
+        reason_masks: List[torch.Tensor] = []
+
+        for idx, conversation in enumerate(conversations):
+            mask_payload = generate_answer_reason_masks(
+                conversation=conversation,
+                tokenizer=self._tokenizer,
+                tokenizer_separator=self._tokenizer_separator,
+                input_ids=dataset.input_ids[idx],
+                labels=dataset.labels[idx],
+                attention_mask=dataset.attention_mask[idx],
+                ignore_token_id=self._ignore_token_id,
+            )
+            answer_masks.append(
+                mask_payload["answer_mask"].detach().clone().to(torch.float32)
+            )
+            reason_masks.append(
+                mask_payload["reason_mask"].detach().clone().to(torch.float32)
+            )
+
+        if answer_masks and reason_masks:
+            return torch.stack(answer_masks, dim=0), torch.stack(reason_masks, dim=0)
+
+        zeros_template = torch.zeros_like(dataset.input_ids, dtype=torch.float32)
+        return zeros_template, zeros_template.clone()
 
 
 class MultiturnDPODatasetFromTensors(Dataset):
@@ -166,6 +225,9 @@ class MultiturnDPODatasetFromTensors(Dataset):
         assert dataset_path.endswith(".pt")
         data = torch.load(dataset_path, weights_only=False)
 
+        # if int(os.environ.get("LOCAL_RANK", 0)) == 0:
+        #     import ipdb; ipdb.set_trace()
+
         self.chosen_input_ids = data["chosen_input_ids"]
         self.chosen_labels = data["chosen_labels"]
         self.chosen_attention_mask = data["chosen_attention_mask"]
@@ -177,8 +239,54 @@ class MultiturnDPODatasetFromTensors(Dataset):
         self.rejected_attention_mask = data["rejected_attention_mask"]
         self.rejected_ref_log_probs = data["rejected_log_probs"]
 
+        self.chosen_answer_masks = self._load_mask_tensor(
+            data=data,
+            key_candidates=["chosen_answer_masks", "answer_mask_chosen"],
+            reference=self.chosen_input_ids,
+        )
+        self.chosen_reason_masks = self._load_mask_tensor(
+            data=data,
+            key_candidates=["chosen_reason_masks", "reason_mask_chosen"],
+            reference=self.chosen_input_ids,
+        )
+        self.rejected_answer_masks = self._load_mask_tensor(
+            data=data,
+            key_candidates=["rejected_answer_masks", "answer_mask_rejected"],
+            reference=self.rejected_input_ids,
+        )
+        self.rejected_reason_masks = self._load_mask_tensor(
+            data=data,
+            key_candidates=["rejected_reason_masks", "reason_mask_rejected"],
+            reference=self.rejected_input_ids,
+        )
+
         self._validate_tensor_shapes()
         self._print_dataset_information()
+
+    def _load_mask_tensor(
+        self,
+        data: Dict[str, torch.Tensor],
+        key_candidates: Sequence[str],
+        reference: torch.Tensor,
+    ) -> torch.Tensor:
+        """
+        Load an optional mask tensor from disk; default to zeros when absent.
+        """
+        mask_tensor = None
+        for key in key_candidates:
+            if key in data:
+                mask_tensor = data[key]
+                break
+
+        if mask_tensor is None:
+            return torch.zeros_like(reference, dtype=torch.float32)
+
+        mask_tensor = mask_tensor.to(torch.float32)
+        if mask_tensor.shape != reference.shape:
+            raise ValueError(
+                f"Loaded mask with shape {mask_tensor.shape} does not match reference shape {reference.shape}."
+            )
+        return mask_tensor
 
     def _validate_tensor_shapes(self) -> None:
         """
@@ -200,6 +308,10 @@ class MultiturnDPODatasetFromTensors(Dataset):
             and self.rejected_labels.shape[0] == num_data
             and self.rejected_ref_log_probs.shape[0] == num_data
             and self.chosen_labels_sft.shape[0] == num_data
+            and self.chosen_answer_masks.shape[0] == num_data
+            and self.chosen_reason_masks.shape[0] == num_data
+            and self.rejected_answer_masks.shape[0] == num_data
+            and self.rejected_reason_masks.shape[0] == num_data
         )
 
         chosen_sequence_length = self.chosen_input_ids.shape[1]
@@ -208,6 +320,8 @@ class MultiturnDPODatasetFromTensors(Dataset):
             and self.chosen_labels.shape[1] == chosen_sequence_length
             and self.chosen_labels_sft.shape[1] == chosen_sequence_length
             and self.chosen_ref_log_probs.shape[1] == chosen_sequence_length - 1
+            and self.chosen_answer_masks.shape[1] == chosen_sequence_length
+            and self.chosen_reason_masks.shape[1] == chosen_sequence_length
         )
 
         rejected_sequence_length = self.rejected_input_ids.shape[1]
@@ -215,6 +329,8 @@ class MultiturnDPODatasetFromTensors(Dataset):
             self.rejected_attention_mask.shape[1] == rejected_sequence_length
             and self.rejected_labels.shape[1] == rejected_sequence_length
             and self.rejected_ref_log_probs.shape[1] == rejected_sequence_length - 1
+            and self.rejected_answer_masks.shape[1] == rejected_sequence_length
+            and self.rejected_reason_masks.shape[1] == rejected_sequence_length
         )
 
     def _print_dataset_information(self) -> None:
@@ -286,4 +402,8 @@ class MultiturnDPODatasetFromTensors(Dataset):
             "rejected_labels": self.rejected_labels[idx],
             "rejected_attention_mask": self.rejected_attention_mask[idx],
             "rejected_ref_log_probs": self.rejected_ref_log_probs[idx],
+            "answer_mask_chosen": self.chosen_answer_masks[idx],
+            "reason_mask_chosen": self.chosen_reason_masks[idx],
+            "answer_mask_rejected": self.rejected_answer_masks[idx],
+            "reason_mask_rejected": self.rejected_reason_masks[idx],
         }

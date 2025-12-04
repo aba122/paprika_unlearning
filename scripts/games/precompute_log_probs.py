@@ -1,5 +1,6 @@
 # Import from general libraries
 import hydra
+import os
 import torch
 from omegaconf import OmegaConf, DictConfig
 from typing import Dict, Any, Set
@@ -110,6 +111,9 @@ def precompute_logits(
             }
     """
     output = defaultdict(list)
+
+    # if int(os.environ.get("LOCAL_RANK", 0)) == 0:
+    #     import ipdb; ipdb.set_trace()
 
     for idx in tqdm(range(len(dataset))):
         datapoint = dataset[idx]

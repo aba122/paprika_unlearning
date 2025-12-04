@@ -127,6 +127,9 @@ def get_game_dataset(
         )
 
     elif trainer_type in ["DPO", "SimPO", "RegularizedDPO", "LengthControlledDPO"]:
+        # if int(os.environ.get("LOCAL_RANK", 0)) == 0:
+        #     import ipdb; ipdb.set_trace()        
+
         if dataset_path is None:
             return GameDPODataset(
                 data_dir=data_dir,
@@ -1119,3 +1122,5 @@ def get_chosen_and_rejected_trajectories(
         validate_trajectory(trajectory=trajectory)
 
     return chosen_trajectories, rejected_trajectories
+
+

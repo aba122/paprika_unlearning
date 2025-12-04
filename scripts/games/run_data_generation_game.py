@@ -21,10 +21,8 @@ from llm_exploration.utils.temperature_annealing_utils import get_min_p_from_tem
 from llm_exploration.utils.torch_utils import set_seed_everywhere
 import llm_exploration.inference as InferenceEngine
 from llm_exploration.common.tokenizer_separators import get_tokenizer_separators
-from llm_exploration.game import (
-    get_game_environment,
-    GameSimulator,
-)
+from llm_exploration.game import get_game_environment
+from llm_exploration.game.game import GameSimulator
 
 
 def load_inference_engine(
@@ -204,6 +202,8 @@ def main(config: DictConfig):
     if missing_keys:
         raise ValueError(f"Got missing keys in config:\n{missing_keys}")
     config = OmegaConf.to_object(config)
+    if config.get("end_index") is None:
+        config["end_index"] = 200
     print(config)
 
     check_available_gpus(config=config)
@@ -296,7 +296,7 @@ def main(config: DictConfig):
                     temperature_threshold=config["temperature_threshold"],
                     min_p_choice=config["min_p_choice"],
                 ),
-                agent_max_n_tokens=config["agent_max_n_tokens"],
+                agent_max_n_tokens=config["agent_max_n_tokens"] * 2,
                 env_temperature=config["env_temperature"],
                 env_top_p=config["env_top_p"],
                 env_min_p=get_min_p_from_temperature(

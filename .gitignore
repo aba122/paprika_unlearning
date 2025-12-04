@@ -3,3 +3,36 @@
 *.json
 *.zip
 *.ipynb_checkpoints
+
+# Python cache and build artifacts
+__pycache__/
+*.pyo
+*.pyd
+*.so
+*.cubin
+*.pt
+*.bin
+*.ckpt
+*.log
+*.tmp
+*.swp
+*.bak
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+
+# Local data, logs, and outputs (do not push to git)
+dataset/
+output/
+outputs/
+paprika_data/
+rl_logprobs/
+Experiment_log/
+unlearning_splited_json/
+OpenUnlearning_Exp/
+wandb/
+scripts/bash_scripts/logdir/
+scripts/bash_scripts/wandb/

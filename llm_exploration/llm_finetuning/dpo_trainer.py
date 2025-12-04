@@ -1,10 +1,10 @@
+import logging
 from typing import (
-    Dict,
-    Union,
-    Tuple,
-    Tuple,
     Any,
+    Dict,
     Optional,
+    Tuple,
+    Union,
 )
 import torch
 import torch.nn.functional as F
@@ -15,10 +15,14 @@ from transformers.modeling_utils import PreTrainedModel
 from transformers.models.auto.modeling_auto import MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
 from transformers.trainer_pt_utils import LabelSmoother
 
-from llm_exploration.llm_finetuning.trainer_utils import get_log_probs
+from llm_exploration.llm_finetuning.trainer_utils import (
+    get_log_probs,
+    masked_average_log_probs,
+)
 
 
 IGNORE_TOKEN_ID = LabelSmoother.ignore_index
+LOGGER = logging.getLogger(__name__)
 
 
 class DPOTrainer(Trainer):
@@ -125,40 +129,180 @@ class DPOTrainer(Trainer):
         )
 
         model_name = self.accelerator.unwrap_model(model)._get_name()
-
         if model_name in MODEL_FOR_CAUSAL_LM_MAPPING_NAMES.values():
             shift_labels = True
         else:
-            raise ValueError(f"The case of shift_labels = False is not supported.")
+            raise ValueError("The case of shift_labels = False is not supported.")
 
         chosen_labels = inputs["labels"]
         rejected_labels = inputs["rejected_labels"]
         chosen_labels_sft = inputs["labels_sft"]
-        chosen_ref_log_probs = inputs["ref_log_probs"]
-        rejected_ref_log_probs = inputs["rejected_ref_log_probs"]
+        chosen_ref_log_probs = inputs["ref_log_probs"].detach()
+        rejected_ref_log_probs = inputs["rejected_ref_log_probs"].detach()
+
+        answer_mask_chosen = inputs.get("answer_mask_chosen")
+        reason_mask_chosen = inputs.get("reason_mask_chosen")
+        answer_mask_rejected = inputs.get("answer_mask_rejected")
+        reason_mask_rejected = inputs.get("reason_mask_rejected")
 
         if shift_labels:
             chosen_labels = chosen_labels[:, 1:]
             rejected_labels = rejected_labels[:, 1:]
             chosen_labels_sft = chosen_labels_sft[:, 1:]
-
             chosen_logits = chosen_logits[:, :-1, :]
             rejected_logits = rejected_logits[:, :-1, :]
+            if answer_mask_chosen is not None:
+                answer_mask_chosen = answer_mask_chosen[:, 1:]
+            if reason_mask_chosen is not None:
+                reason_mask_chosen = reason_mask_chosen[:, 1:]
+            if answer_mask_rejected is not None:
+                answer_mask_rejected = answer_mask_rejected[:, 1:]
+            if reason_mask_rejected is not None:
+                reason_mask_rejected = reason_mask_rejected[:, 1:]
 
-        loss = self.calculate_dpo_loss(
-            chosen_logits=chosen_logits,
-            chosen_ref_log_probs=chosen_ref_log_probs,
-            chosen_labels=chosen_labels,
-            chosen_labels_sft=chosen_labels_sft,
-            rejected_logits=rejected_logits,
-            rejected_ref_log_probs=rejected_ref_log_probs,
-            rejected_labels=rejected_labels,
+        chosen_ref_log_probs = chosen_ref_log_probs.to(torch.float32)
+        rejected_ref_log_probs = rejected_ref_log_probs.to(torch.float32)
+        chosen_logits = chosen_logits.to(torch.float32)
+        rejected_logits = rejected_logits.to(torch.float32)
+        chosen_labels_sft = chosen_labels_sft.to(torch.int64)
+
+        chosen_valid_tokens = (chosen_labels != IGNORE_TOKEN_ID)
+        rejected_valid_tokens = (rejected_labels != IGNORE_TOKEN_ID)
+        chosen_valid_tokens_f = chosen_valid_tokens.to(torch.float32)
+        rejected_valid_tokens_f = rejected_valid_tokens.to(torch.float32)
+
+        chosen_token_log_probs = get_log_probs(
+            logits=chosen_logits,
+            labels=chosen_labels,
+            token_level=True,
+        ).to(torch.float32)
+        rejected_token_log_probs = get_log_probs(
+            logits=rejected_logits,
+            labels=rejected_labels,
+            token_level=True,
+        ).to(torch.float32)
+
+        chosen_log_probs_sum = chosen_token_log_probs.sum(dim=-1)
+        rejected_log_probs_sum = rejected_token_log_probs.sum(dim=-1)
+        chosen_ref_log_probs_sum = (chosen_ref_log_probs * chosen_valid_tokens_f).sum(dim=-1)
+        rejected_ref_log_probs_sum = (rejected_ref_log_probs * rejected_valid_tokens_f).sum(dim=-1)
+        chosen_log_ratio = chosen_log_probs_sum - chosen_ref_log_probs_sum
+        rejected_log_ratio = rejected_log_probs_sum - rejected_ref_log_probs_sum
+        standard_loss = -F.logsigmoid(self.beta * (chosen_log_ratio - rejected_log_ratio))
+
+        def _prepare_mask(mask_tensor: Optional[torch.Tensor], valid_mask: torch.Tensor) -> Optional[torch.Tensor]:
+            if mask_tensor is None:
+                return None
+            mask = mask_tensor.to(torch.float32)
+            return mask * valid_mask
+
+        chosen_answer_mask = _prepare_mask(answer_mask_chosen, chosen_valid_tokens_f)
+        chosen_reason_mask = _prepare_mask(reason_mask_chosen, chosen_valid_tokens_f)
+        rejected_answer_mask = _prepare_mask(answer_mask_rejected, rejected_valid_tokens_f)
+        rejected_reason_mask = _prepare_mask(reason_mask_rejected, rejected_valid_tokens_f)
+
+        if chosen_answer_mask is not None and chosen_reason_mask is not None:
+            chosen_reason_mask = chosen_reason_mask * (chosen_answer_mask == 0).to(torch.float32)
+        if rejected_answer_mask is not None and rejected_reason_mask is not None:
+            rejected_reason_mask = rejected_reason_mask * (rejected_answer_mask == 0).to(torch.float32)
+
+        mask_available = all(
+            mask is not None
+            for mask in (
+                chosen_answer_mask,
+                chosen_reason_mask,
+                rejected_answer_mask,
+                rejected_reason_mask,
+            )
         )
+        dual_requested = bool(getattr(self.args, "dual_masked", False))
+
+        total_loss_vector = standard_loss.clone()
+        if dual_requested and not mask_available:
+            LOGGER.warning(
+                "Dual-masked training requested but answer/reason masks are missing; reverting to full sequence loss."
+            )
+
+        if dual_requested and mask_available:
+            chosen_tokens_total = chosen_valid_tokens_f.sum(dim=-1).clamp_min(1.0)
+            rejected_tokens_total = rejected_valid_tokens_f.sum(dim=-1).clamp_min(1.0)
+
+            answer_cov_chosen = (chosen_answer_mask.sum(dim=-1) / chosen_tokens_total).detach()
+            answer_cov_rejected = (rejected_answer_mask.sum(dim=-1) / rejected_tokens_total).detach()
+            reason_cov_chosen = (chosen_reason_mask.sum(dim=-1) / chosen_tokens_total).detach()
+            reason_cov_rejected = (rejected_reason_mask.sum(dim=-1) / rejected_tokens_total).detach()
+
+            self.log(
+                {
+                    "answer_mask_coverage_chosen": answer_cov_chosen.mean().item(),
+                    "answer_mask_coverage_rejected": answer_cov_rejected.mean().item(),
+                    "reason_mask_coverage_chosen": reason_cov_chosen.mean().item(),
+                    "reason_mask_coverage_rejected": reason_cov_rejected.mean().item(),
+                }
+            )
+
+            invalid_mask = (
+                (chosen_answer_mask.sum(dim=-1) <= 0)
+                | (rejected_answer_mask.sum(dim=-1) <= 0)
+                | (chosen_reason_mask.sum(dim=-1) <= 0)
+                | (rejected_reason_mask.sum(dim=-1) <= 0)
+            )
+
+            if invalid_mask.any():
+                LOGGER.warning(
+                    "Dual-mask fallback to full sequence for %d samples (mode=full_seq).",
+                    invalid_mask.sum().item(),
+                )
+
+            chosen_answer_avg, _ = masked_average_log_probs(chosen_token_log_probs, chosen_answer_mask)
+            rejected_answer_avg, _ = masked_average_log_probs(rejected_token_log_probs, rejected_answer_mask)
+            chosen_answer_ref_avg, _ = masked_average_log_probs(chosen_ref_log_probs, chosen_answer_mask)
+            rejected_answer_ref_avg, _ = masked_average_log_probs(rejected_ref_log_probs, rejected_answer_mask)
+
+            chosen_answer_ratio = chosen_answer_avg - chosen_answer_ref_avg.detach()
+            rejected_answer_ratio = rejected_answer_avg - rejected_answer_ref_avg.detach()
+            dual_answer_loss = -F.logsigmoid(self.beta * (chosen_answer_ratio - rejected_answer_ratio))
+
+            chosen_reason_avg, _ = masked_average_log_probs(chosen_token_log_probs, chosen_reason_mask)
+            rejected_reason_avg, _ = masked_average_log_probs(rejected_token_log_probs, rejected_reason_mask)
+            chosen_reason_ref_avg, _ = masked_average_log_probs(chosen_ref_log_probs, chosen_reason_mask)
+            rejected_reason_ref_avg, _ = masked_average_log_probs(rejected_ref_log_probs, rejected_reason_mask)
+
+            chosen_reason_ratio = chosen_reason_avg - chosen_reason_ref_avg.detach()
+            rejected_reason_ratio = rejected_reason_avg - rejected_reason_ref_avg.detach()
+
+            beta_r = float(getattr(self.args, "beta_r", self.beta))
+            lambda_r = float(getattr(self.args, "lambda_r", 0.0))
+            proc_kl_lambda = float(getattr(self.args, "proc_kl_lambda", 0.0))
+
+            reason_loss = torch.zeros_like(dual_answer_loss)
+            if lambda_r > 0.0:
+                reason_loss = -lambda_r * F.logsigmoid(
+                    beta_r * (chosen_reason_ratio - rejected_reason_ratio)
+                )
+
+            proc_term = torch.zeros_like(dual_answer_loss)
+            if proc_kl_lambda > 0.0:
+                proc_term = proc_kl_lambda * (
+                    chosen_reason_ratio.pow(2) + rejected_reason_ratio.pow(2)
+                )
+
+            dual_total = dual_answer_loss + reason_loss + proc_term
+            total_loss_vector = torch.where(invalid_mask, standard_loss, dual_total)
+
+        if self.rpo_alpha > 0.0:
+            nll_loss = -get_log_probs(
+                logits=chosen_logits,
+                labels=chosen_labels_sft,
+                average_log_prob=True,
+            ).to(torch.float32)
+            total_loss_vector = total_loss_vector + self.rpo_alpha * nll_loss
+
+        loss = total_loss_vector.mean()
 
         if return_outputs:
             return (loss, chosen_model_outputs)
-        else:
-            return loss
+        return loss
 
     def calculate_dpo_loss(
         self,

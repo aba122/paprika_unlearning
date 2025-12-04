@@ -1,27 +1,34 @@
 conda activate paprika
-
+EXPERIMENT_ID=0
+HF_HOME=/bigtemp/fzv6en/xwl/huggingface_cache   # 或你喜欢的任何路径
 # Control this based on GPU TYPE. This is required for L40S GPUs, but for some others (like A100s)
 # one may want to comment out the following line
 export NCCL_P2P_DISABLE=1
 
+export CUDA_VISIBLE_DEVICES=0,1,2,3
 SEED=69
 NUM_THRESHOLD_FOR_DPO=20
 JUDGE_LABEL_STRATEGY="disregard_invalids"
+REPO_DIR="/p/fzv6enresearch/xwl/paprika"
+export PYTHONPATH="$REPO_DIR:${PYTHONPATH:-}"
 
 # Point to huggingface model name OR path to a local trained checkpoint
 # of the model that one wants to finetune
 MODEL_PATHS=(
-    "meta-llama/Meta-Llama-3.1-8B-Instruct"
+    #/p/fzv6enresearch/xwl/paprika/scripts/bash_scripts/logdir/llama-3.1-8b-instruct_APO_wordle2e-7/checkpoint-43
+    "/bigtemp/fzv6en/xwl/paprika/savecheckpoint/paprika_Meta-Llama-3.1-8B-Instruct"
     # /path/to/local/model/checkpoint
 )
 
 TOKENIZER_NAMES=(
-    "meta-llama/Meta-Llama-3.1-8B-Instruct"
+    #/p/fzv6enresearch/xwl/paprika/scripts/bash_scripts/logdir/llama-3.1-8b-instruct_APO_wordle2e-7/checkpoint-43
+    #"/p/fzv6enresearch/xwl/paprika/scripts/bash_scripts/logdir/llama-3.1-8b-instruct_APO_wordle2e-7/checkpoint-43"
+    "/bigtemp/fzv6en/xwl/paprika/savecheckpoint/paprika_Meta-Llama-3.1-8B-Instruct"
 )
 
 # control the name of the saved checkpoint
 MODEL_NAMES=(
-    LLama-3.1-8B
+    llama-3.1-8b-instruct
 )
 
 
@@ -29,7 +36,7 @@ MODEL_NAMES=(
 
 # NOTE: This has to be a ".pt" file
 TRAIN_DATA_PATHS=(
-    /path/to/local/dataset
+    /bigtemp/fzv6en/xwl/paprika/experiments/rl_logprobs/llama3.1-8b-change_cot_2-wordle.pt
 )
 
 # If you also have an evaluation dataset, containing precomputed log probs + trajectories
@@ -37,8 +44,11 @@ TRAIN_DATA_PATHS=(
 
 # NOTE: This has to be a ".pt" file
 EVAL_DATA_PATHS=(
-    /path/to/local/evaluation/dataset
+    /bigtemp/fzv6en/xwl/paprika/experiments/rl_logprobs/llama3.1-8b-change_cot_2-wordle.pt
 )
+
+
+
 
 MAX_LENGTHS=(131072)
 
@@ -83,8 +93,8 @@ TOKEN_LENGTH_THRESHOLD=8192
 # Update the directory paths below according to 
 # how they are setup in your local machine
 RUN_NAME="${MODEL_NAME}_${TRAINER_TYPE}_${LEARNING_RATE}";
-LOGDIR="/path/to/logdir/$RUN_NAME";
-REPO_DIR="/path/to/paprika/codebase";
+LOGDIR="/bigtemp/fzv6en/xwl/paprika/savecheckpoint/paprika_Meta-Llama-3.1-8B_change_cot2-Instruct";
+REPO_DIR="/p/fzv6enresearch/xwl/paprika";
 
 deepspeed --master_port $MASTER_PORT $REPO_DIR/scripts/games/run_llm_finetuning_on_game_data.py  \
         --model_name_or_path $MODEL_PATH \

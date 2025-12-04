@@ -5,7 +5,7 @@ conda activate paprika
 export NCCL_P2P_DISABLE=1
 
 EXPERIMENT_ID=0
-
+HF_HOME=/bigtemp/fzv6en/xwl/huggingface_cache   # 或你喜欢的任何路径
 SEED=69
 NUM_THRESHOLD_FOR_DPO=20
 JUDGE_LABEL_STRATEGY="disregard_invalids"
@@ -14,12 +14,12 @@ JUDGE_LABEL_STRATEGY="disregard_invalids"
 # Point to huggingface model name OR path to a local trained checkpoint
 # of the model that one wants to finetune
 MODEL_PATHS=(
-    "meta-llama/Meta-Llama-3.1-8B-Instruct"
+    "/bigtemp/fzv6en/xwl/Meta-Llama-3.1-8B-Instruct"
     # /path/to/local/model/checkpoint
 )
 
 TOKENIZER_NAMES=(
-    "meta-llama/Meta-Llama-3.1-8B-Instruct"
+    "/bigtemp/fzv6en/xwl/Meta-Llama-3.1-8B-Instruct"
 )
 
 # control the name of the saved checkpoint
@@ -30,12 +30,11 @@ MODEL_NAMES=(
 # download our dataset from https://huggingface.co/datasets/ftajwar/paprika_SFT_dataset
 # convert it to json format, and put the path to the directory where the json file is located, below
 TRAIN_DATA_DIRS=(
-    /path/to/directory/containing/SFT/data
+    /bigtemp/fzv6en/xwl/paprika/SFT_Dataset/data
 )
 
-# If you have evaluation data, put the path to that dataset below
 EVAL_DATA_DIRS=(
-    /path/to/directory/containing/SFT/evaluation/data
+    /bigtemp/fzv6en/xwl/paprika/SFT_Dataset/data
 )
 
 MAX_LENGTHS=(131072)
@@ -73,8 +72,17 @@ DPO_REGULARIZATION_COEFFICIENT=1.0
 # Update the directory paths below according to 
 # how they are setup in your local machine
 RUN_NAME="${MODEL_NAME}_${TRAINER_TYPE}_${LEARNING_RATE}";
-LOGDIR="/path/to/logdir/$RUN_NAME";
-REPO_DIR="/path/to/paprika/codebase";
+LOGDIR="./logdir/$RUN_NAME";
+REPO_DIR="/p/fzv6enresearch/xwl/paprika";
+
+export CUDA_VISIBLE_DEVICES=0,1,2,3
+export NCCL_P2P_DISABLE=1
+export NCCL_IB_DISABLE=1
+export MASTER_ADDR=localhost
+export MASTER_PORT=29601
+
+#跳过代码里的断点
+export PYTHONBREAKPOINT=0
 
 deepspeed --master_port $MASTER_PORT $REPO_DIR/scripts/games/run_llm_finetuning_on_game_data.py  \
         --model_name_or_path $MODEL_PATH \
@@ -91,7 +99,7 @@ deepspeed --master_port $MASTER_PORT $REPO_DIR/scripts/games/run_llm_finetuning_
         --num_train_epochs 1  \
         --per_device_train_batch_size 1 \
         --per_device_eval_batch_size 1   \
-        --gradient_accumulation_steps 4 \
+        --gradient_accumulation_steps 8 \
         --eval_strategy "steps" \
         --eval_steps 10000  \
         --save_strategy "steps"  \

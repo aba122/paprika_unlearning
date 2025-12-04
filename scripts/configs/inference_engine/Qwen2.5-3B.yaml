@@ -1,0 +1,10 @@
+model_name: /bigtemp/fzv6en/xwl/Qwen2.5-3B
+model_type: huggingface_models
+base_model_name: /bigtemp/fzv6en/xwl/Qwen2.5-3B
+
+# Qwen2.5-3B 官方最大 context 长度为 32768，如果只做常规任务，也可以设小一点
+model_max_length: 32768
+
+model_name_summary: /bigtemp/fzv6en/xwl/Qwen2.5-3B
+
+tokenizer_name: /bigtemp/fzv6en/xwl/Qwen2.5-3B

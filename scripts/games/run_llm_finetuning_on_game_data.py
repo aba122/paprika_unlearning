@@ -1,4 +1,4 @@
-# import from general packages
+ # import from general packages
 import os
 from typing import Tuple, Optional
 from transformers import (
@@ -197,7 +197,7 @@ def train():
     global local_rank
     # Parse args; All configs sent to the model
     training_args = load_bandit_training_arguments()
-    os.environ["WANDB_ENTITY"] = training_args.wandb_entity
+    #os.environ["WANDB_ENTITY"] = "xwl1085930920"
     os.environ["WANDB_PROJECT"] = training_args.wandb_project
 
     # Seed everything
@@ -222,6 +222,10 @@ def train():
         eval_dataset=eval_dataset,
         args=training_args,
     )
+    
+    # if int(os.environ.get("LOCAL_RANK", 0)) == 0:
+    #     import ipdb; ipdb.set_trace()
+
 
     if (
         list(pathlib.Path(training_args.output_dir).glob("checkpoint-*"))

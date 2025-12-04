@@ -831,7 +831,9 @@ class GameSimulator:
             for _ in range(max_attempts):
                 try:
                     llm_generation = llm_inference_engine.generate(**generation_config).strip()
+                    print(llm_generation)
                     extracted_response = response_extractor(llm_generation)
+                    print(extracted_response)
                     got_valid_llm_response = True
                     break
 
